@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+license = {text = "Apache-2.0"}
+name = "aegis-platform"
+version = "1.0.0"
+description = "Piattaforma DevSecOps unificata"
+requires-python = ">=3.11"
+# Il CLIENT (comando `aegis` su un PC remoto) richiede solo queste librerie leggere.
+dependencies = ["httpx", "cryptography", "pyotp", "segno"]
+
+[project.optional-dependencies]
+server = ["fastapi", "uvicorn", "psycopg[binary]", "pyyaml", "argon2-cffi", "defusedxml", "boto3", "google-re2"]
+scanners = ["bandit", "pip-audit", "google-re2"]
+test = ["pytest", "aiosmtpd", "bandit", "pip-audit", "google-re2", "fastapi", "uvicorn", "psycopg[binary]", "pyyaml", "argon2-cffi", "defusedxml", "boto3", "moto[server]"]
+
+[project.scripts]
+aegis = "aegis.cli:main"
+
+[tool.setuptools]
+packages = ["aegis"]
+
+[tool.setuptools.package-data]
+aegis = ["schema.sql", "node_setup.sh", "ui/*", "migrations/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]

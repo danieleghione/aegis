@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Aegis">
+  <path d="M128 14 L214 46 V118 C214 174 176 214 128 242 C80 214 42 174 42 118 V46 Z" fill="#2563EB"/>
+  <path d="M128 14 L214 46 V118 C214 174 176 214 128 242 Z" fill="#1D4ED8"/>
+  <path d="M86 178 L128 76 L170 178" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M106 146 H150" fill="none" stroke="#5EEAD4" stroke-width="16" stroke-linecap="round"/>
+  <circle cx="128" cy="62" r="11" fill="#5EEAD4"/>
+</svg>

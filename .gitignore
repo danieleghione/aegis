@@ -1,0 +1,13 @@
+.env
+CREDENTIALS.md
+CREDENTIALS.state.json
+tls/
+.venv/
+__pycache__/
+*.egg-info/
+secrets/
+*.pem
+*.key
+.pytest_cache/
+.env.*
+!.env.example
