@@ -1,0 +1,117 @@
+# Aegis — installazione da immagine già pronta: UN SOLO FILE, nessuno script, nessun .env obbligatorio.
+#   docker compose -f compose.release.yml up -d        (oppure incolla questo file in Portainer / Docker Desktop / Synology / Unraid)
+# Poi apri https://localhost/ui/ (o l'indirizzo del server): la procedura guidata chiede il resto nel browser.
+# Impostazioni facoltative (variabili d'ambiente): AEGIS_HTTPS_PORT, AEGIS_HTTP_PORT, AEGIS_TLS_NAMES (nomi del certificato), AEGIS_PUBLIC_URL, AEGIS_VERSION.
+# La password del database è generata al primo avvio e custodita nel volume `config` (montato solo da database e Aegis): non esce mai dai container.
+name: aegis
+x-aegis: &aegis
+  image: ${AEGIS_IMAGE:-ghcr.io/danieleghione/aegis}:${AEGIS_VERSION:-1.1.0}
+  pull_policy: ${AEGIS_PULL_POLICY:-missing}
+  restart: unless-stopped
+  networks: [backend]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+x-env: &env
+  AEGIS_DB_HOST: ${AEGIS_DB_HOST:-db}
+  AEGIS_DB_PORT: ${AEGIS_DB_PORT:-5432}
+  AEGIS_DB_USER: ${AEGIS_DB_USER:-aegis}
+  AEGIS_DB_NAME: ${AEGIS_DB_NAME:-aegis}
+  AEGIS_DB_SSLMODE: ${AEGIS_DB_SSLMODE:-}
+  AEGIS_DB_PASSWORD_FILE: /run/aegis-config/db_password
+  AEGIS_TLS_NAMES: ${AEGIS_TLS_NAMES:-localhost,127.0.0.1}      # solo per l'avviso della procedura guidata (il certificato lo crea `certs`)
+  AEGIS_CONFIG_DIR: /run/aegis-config                         # procedura guidata: scelte e segreti (chiave del vault, database esterno)
+  AEGIS_VAULT_MASTER_KEY_FILE: /run/aegis-config/vault_master_key
+  AEGIS_BASE_URL: ${AEGIS_PUBLIC_URL:-https://localhost}
+  AEGIS_INTERNAL_URL: http://aegis:8080
+  AEGIS_DATA: /var/lib/aegis
+  AEGIS_SIGNER_DIR: /var/lib/aegis-signer
+  AEGIS_ESCROW_DIR: /var/lib/aegis-escrow
+  AEGIS_VAULT_DIR: /var/lib/aegis-vault
+  AEGIS_CA_URL: http://proxy/ca.crt
+  AEGIS_REGISTRY_HOST: ${AEGIS_REGISTRY_HOST:-}
+
+
+services:
+  config-init:                 # genera la password del database la prima volta (poi non fa nulla)
+    <<: *aegis
+    restart: "no"
+    user: "0:0"
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    command: ["init-config"]
+    environment: {AEGIS_CONFIG_DIR: /run/aegis-config}
+    volumes: [config:/run/aegis-config]
+
+  db:                          # PostgreSQL incluso (per usarne uno esistente: procedura guidata, passo «Database»)
+    image: postgres:17
+    restart: unless-stopped
+    networks: [backend]
+    environment: {POSTGRES_USER: "${AEGIS_DB_USER:-aegis}", POSTGRES_DB: "${AEGIS_DB_NAME:-aegis}", POSTGRES_PASSWORD_FILE: /run/aegis-config/db_password}
+    depends_on: {config-init: {condition: service_completed_successfully}}
+    volumes: [pgdata:/var/lib/postgresql/data, "config:/run/aegis-config:ro"]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"], interval: 5s, timeout: 3s, retries: 20}
+
+  aegis:
+    <<: *aegis
+    environment: {<<: *env}
+    depends_on: {db: {condition: service_healthy}}
+    expose: ["8080"]
+    volumes:
+      - config:/run/aegis-config
+      - data:/var/lib/aegis
+      - signer:/var/lib/aegis-signer
+      - vault:/var/lib/aegis-vault
+      - escrow:/var/lib/aegis-escrow
+    healthcheck: {test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8080/readyz')"], interval: 10s, timeout: 5s, retries: 12}
+
+  certs:
+    <<: *aegis
+    restart: "no"
+    user: "0:0"
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    command: ["gen-certs", "--out", "/tls", "--ca-dir", "/ca", "--names", "${AEGIS_TLS_NAMES:-localhost,127.0.0.1}"]
+    volumes: [tls:/tls, ca:/ca]
+
+  proxy:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    networks: [backend]
+    depends_on: {certs: {condition: service_completed_successfully}, aegis: {condition: service_healthy}}
+    ports: ["${AEGIS_HTTP_PORT:-80}:80", "${AEGIS_HTTPS_PORT:-443}:443"]
+    environment: {AEGIS_HTTPS_PORT: "${AEGIS_HTTPS_PORT:-443}"}
+    volumes: [tls:/tls:ro, "./deploy/nginx.conf:/etc/nginx/templates/nginx.conf.template:ro"]
+    entrypoint: ["/bin/sh", "-c", "envsubst '$$AEGIS_HTTPS_PORT' < /etc/nginx/templates/nginx.conf.template > /etc/nginx/nginx.conf && exec nginx -g 'daemon off;'"]
+    healthcheck: {test: ["CMD", "wget", "--no-check-certificate", "-qO-", "https://127.0.0.1/readyz"], interval: 10s, timeout: 5s, retries: 10}
+
+  init:
+    <<: *aegis
+    restart: "no"
+    command: ["provision"]
+    environment: {<<: *env, AEGIS_TENANT: "${AEGIS_TENANT:-}"}
+    depends_on: {db: {condition: service_healthy}, aegis: {condition: service_healthy}}
+    volumes: [runner-secrets:/secrets/runner, "config:/run/aegis-config:ro"]
+    user: "0:0"
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+
+  runner-untrusted:
+    <<: *aegis
+    restart: always
+    command: ["runner", "--server", "http://aegis:8080", "--pool", "untrusted", "--token-file", "/secrets/runner/untrusted.token", "--once"]
+    depends_on: {aegis: {condition: service_healthy}}
+    volumes: [runner-secrets:/secrets/runner:ro]
+    read_only: true
+    tmpfs: ["/tmp:size=1g,exec"]
+    deploy: {resources: {limits: {cpus: "1.0", memory: 1g}}}
+    scale: 2
+
+  runner-trusted:
+    <<: *aegis
+    restart: always
+    command: ["runner", "--server", "http://aegis:8080", "--pool", "trusted", "--token-file", "/secrets/runner/trusted.token", "--once"]
+    depends_on: {aegis: {condition: service_healthy}}
+    volumes: [runner-secrets:/secrets/runner:ro]
+    read_only: true
+    tmpfs: ["/tmp:size=1g,exec"]
+    deploy: {resources: {limits: {cpus: "1.0", memory: 1g}}}
+
+networks: {backend: {}}
+volumes: {config: {}, tls: {}, ca: {}, pgdata: {}, data: {}, signer: {}, vault: {}, escrow: {}, runner-secrets: {}}

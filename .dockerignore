@@ -1,0 +1,11 @@
+.venv
+**/__pycache__
+.git
+dist
+*.egg-info
+.env
+CREDENTIALS.md
+CREDENTIALS.state.json
+secrets
+tls
+.pytest_cache

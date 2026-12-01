@@ -1,0 +1,24 @@
+# Rete con Service di tipo LoadBalancer (MetalLB, cloud, qualunque implementazione che assegni un IP o un nome).
+# L'indirizzo pubblico è quello assegnato dal LoadBalancer: il Pod lo attende e lo usa per il certificato e per i link.
+# Per fissare un indirizzo: imposta PUBLIC_HOST qui sotto (nome o IP) e, se serve, l'annotazione del tuo LoadBalancer sul Service.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: aegis-network, namespace: aegis}
+data:
+  PUBLIC_HOST: ""
+  HTTPS_PORT: "443"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aegis
+  namespace: aegis
+  # annotations:
+  #   metallb.universe.tf/loadBalancerIPs: "192.168.1.240"     # MetalLB: IP preciso del pool (facoltativo)
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local                  # conserva l'IP di origine dei client (audit e limiti di frequenza)
+  selector: {app.kubernetes.io/name: aegis}
+  ports:
+    - {name: http, port: 80, targetPort: 80}
+    - {name: https, port: 443, targetPort: 443}
